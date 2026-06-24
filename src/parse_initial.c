@@ -57,8 +57,8 @@ static inline struct bf_insn parser_initial_generator(void* const _) {
 
 			return insn;
 		}
-		case TOK_JZ: {
-			const struct bf_insn insn = { BF_JZ, 0 };
+		case TOK_LOOP: {
+			const struct bf_insn insn = { BF_LOOP };
 			if (parser_initial_branch_depth >= UINT32_MAX / 2) {
 				fprintf(stderr, "Loop nesting too deep for VM.\n");
 				end_insn.bf_operand = ELOOP;
@@ -68,8 +68,8 @@ static inline struct bf_insn parser_initial_generator(void* const _) {
 			parser_initial_branch_depth += 1;
 			return insn;
 		}
-		case TOK_JNZ: {
-			const struct bf_insn insn = { BF_JNZ, -1 };
+		case TOK_ENDLOOP: {
+			const struct bf_insn insn = { BF_ENDLOOP };
 			if (parser_initial_branch_depth == 0) {
 				fprintf(stderr, "Unmatched `]`\n");
 				end_insn.bf_operand = EINVAL;

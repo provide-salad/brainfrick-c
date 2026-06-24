@@ -12,8 +12,8 @@ enum token {
 	TOK_DECR = '-',
 	TOK_SEEKB = '<',
 	TOK_SEEKF = '>',
-	TOK_JZ = '[',
-	TOK_JNZ = ']',
+	TOK_LOOP = '[',
+	TOK_ENDLOOP = ']',
 	TOK_READ = ',',
 	TOK_WRITE = '.',
 };
@@ -41,8 +41,8 @@ static inline enum token lexer_next(void) {
 			|| c == (int)TOK_DECR
 			|| c == (int)TOK_SEEKB
 			|| c == (int)TOK_SEEKF
-			|| c == (int)TOK_JZ
-			|| c == (int)TOK_JNZ
+			|| c == (int)TOK_LOOP
+			|| c == (int)TOK_ENDLOOP
 			|| c == (int)TOK_READ
 			|| c == (int)TOK_WRITE)
 		{

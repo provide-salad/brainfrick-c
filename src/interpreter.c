@@ -12,7 +12,9 @@ static inline int interp_exec_insn(uint32_t* const dp, uint8_t* const memory, ui
 	switch (insn.bf_insn) {
 		case BF_ADD: {
 			memory[*dp] += insn.bf_operand;
-		} break;
+			break;
+		}
+
 		case BF_SEEK: {
 			if (((int32_t)insn.bf_operand < 0) != ((int32_t)*dp < 0) && insn.bf_operand < -*dp) {
 				fprintf(stderr, "Memory overflow. Stop\n");
@@ -20,13 +22,18 @@ static inline int interp_exec_insn(uint32_t* const dp, uint8_t* const memory, ui
 			}
 
 			*dp += insn.bf_operand;
-		} break;
+			break;
+		}
+
 		case BF_READ: {
 			if ((insn.bf_operand != 0 && read(0, scratch, insn.bf_operand) == -1) || read(0, &memory[*dp], 1) == -1) {
 				perror("Failed to read");
 				return 3;
 			}
-		} break;
+
+			break;
+		}
+
 		case BF_WRITE: {
 			const size_t size = (size_t)insn.bf_operand + 1;
 			const void *buf;
@@ -41,7 +48,9 @@ static inline int interp_exec_insn(uint32_t* const dp, uint8_t* const memory, ui
 				perror("Failed to write");
 				return 4;
 			}
-		} break;
+
+			break;
+		}
 	}
 
 	return 0;
@@ -56,17 +65,23 @@ static inline int interp_skip(const struct bf_insn_stream strm) {
 				fprintf(stderr, "EOF inside loop. This is impossible. Stop\n");
 				return 1;
 			}
+
+			case BF_LOOP:
 			case BF_JZ:
 			case BF_JNZ: {
-				const int direction = (int32_t)insn.bf_operand >= 0;
-				if (direction) {
-					branch_depth += 1;
-				} else if (branch_depth == 0) {
+				branch_depth += 1;
+				break;
+			}
+
+			case BF_ENDLOOP:
+			case BF_JT: {
+				if (branch_depth == 0) {
 					return 0;
-				} else {
-					branch_depth -= 1;
 				}
-			} break;
+
+				branch_depth -= 1;
+				break;
+			}
 		}
 	}
 }
@@ -74,25 +89,50 @@ static inline int interp_skip(const struct bf_insn_stream strm) {
 static inline int interp_scan(const struct bf_insn_stream strm, struct interpreter_data* const data, uint32_t* const nr_insn_p) {
 	uint32_t branch_depth = 0, ip = 0;
 	while (1) {
-		const struct bf_insn insn = strm.istrm_next(strm.istrm_obj);
-		if (insn.bf_insn == BF_END) {
-			fprintf(stderr, "EOF inside loop. This is impossible. Stop\n");
-			return 1;
-		}
+		struct bf_insn insn = strm.istrm_next(strm.istrm_obj);
+		switch (insn.bf_insn) {
+			case BF_END: {
+				fprintf(stderr, "EOF inside loop. This is impossible. Stop\n");
+				return 1;
+			}
 
-		data->idat_insn_buf[ip++] = insn;
-		if (insn.bf_insn == BF_JZ || insn.bf_insn == BF_JNZ) {
-			const int direction = (int32_t)insn.bf_operand >= 0;
-			if (direction) {
-				data->idat_branches[branch_depth++] = ip;
-			} else if (branch_depth == 0) {
-				data->idat_insn_buf[ip - 1].bf_operand = 0;
-				*nr_insn_p = ip;
-				return 0;
-			} else {
+			case BF_ENDLOOP: {
+				uint32_t backref;
+				data->idat_insn_buf[ip].bf_insn = BF_JNZ;
+				if (branch_depth == 0) {
+					data->idat_insn_buf[ip++].bf_operand = 0;
+					*nr_insn_p = ip;
+					return 0;
+				}
+	
+				backref = data->idat_branches[--branch_depth];
+				data->idat_insn_buf[ip++].bf_operand = backref + 1;
+				data->idat_insn_buf[backref].bf_operand = ip;
+				break;
+			}
+
+			case BF_JT: {
+				if (branch_depth == 0) {
+					*nr_insn_p = ip;
+					return 0;
+				}
+
 				const uint32_t backref = data->idat_branches[--branch_depth];
-				data->idat_insn_buf[backref - 1].bf_operand = ip;
-				data->idat_insn_buf[ip - 1].bf_operand = backref;
+				data->idat_insn_buf[backref].bf_operand = ip;
+				break;
+			}
+
+			case BF_LOOP: {
+				insn.bf_insn = BF_JZ;
+			}
+
+			case BF_JZ:
+			case BF_JNZ: {
+				data->idat_branches[branch_depth++] = ip;
+			}
+
+			default: {
+				data->idat_insn_buf[ip++] = insn;
 			}
 		}
 	}
@@ -123,8 +163,18 @@ static inline int interpreter(const struct bf_insn_stream strm) {
 				}
 				case BF_JZ:
 				case BF_JNZ: {
-					int result;
 					if ((data->idat_memory[dp] == 0) == (next_insn.bf_insn == BF_JZ)) {
+						const int result = interp_skip(strm);
+						if (result != 0) {
+							return result;
+						}
+					}
+
+					break;
+				}
+				case BF_LOOP: {
+					int result;
+					if (data->idat_memory[dp] == 0) {
 						result = interp_skip(strm);
 					} else {
 						result = interp_scan(strm, data, &nr_insn);
@@ -135,7 +185,7 @@ static inline int interpreter(const struct bf_insn_stream strm) {
 						return result;
 					}
 
-					goto handle_loop;
+					goto exit_inner_loop;
 				}
 				default: {
 					const int exec_status = interp_exec_insn(&dp, data->idat_memory, data->idat_scratch, next_insn);
@@ -146,7 +196,7 @@ static inline int interpreter(const struct bf_insn_stream strm) {
 			}
 		}
 
-	handle_loop:
+	exit_inner_loop:
 		while (ip < nr_insn) {
 			const struct bf_insn buf_insn = data->idat_insn_buf[ip++];
 			int exec_status;
